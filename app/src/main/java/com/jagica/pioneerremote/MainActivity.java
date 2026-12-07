@@ -91,19 +91,25 @@ public class MainActivity extends Activity implements Receiver.Listener {
     // ---- views
     private final View[] pages = new View[TABS.length];
     private final TextView[] tabViews = new TextView[TABS.length];
+    private final IconView[] tabIcons = new IconView[TABS.length];
     private int page = 0;
-    private TextView zoneMain, zone2, zoneHd, powerBtn, statusDot, statusText;
+    private TextView zoneMain, zone2, zoneHd, statusDot, statusText;
+    private IconView powerBtn, muteIcon, inputTileIcon;
+    private TextView inputTileName, modeTileName;
+    private EqualizerView eq;
     private final TextView[] speakerBtns = new TextView[4];
     private final TextView[] hdmiBtns = new TextView[3];
-    private LinearLayout volumeRow, bassRow, trebleRow;
+    private LinearLayout volumeRow;
     private TextView toneNote;
-    private TextView frontDisplay, homeInfo, muteBtn, inputTitle, modeNote, tunerDisplay, tunerPresetView;
-    private TextView toneBtn, bassVal, trebleVal, phaseBtn;
+    private TextView frontDisplay, homeInfo, inputTitle, modeNote, tunerDisplay, tunerPresetView;
+    private TextView toneBtn, phaseBtn;
     private LinearLayout prevNextRow;
     private VolumeDial dial;
     private GridLayout inputGrid;
     private EditText ipField;
-    private final Map<String, TextView> inputButtons = new HashMap<>();
+    private final Map<String, LinearLayout> inputButtons = new HashMap<>();
+    private final Map<String, TextView> inputLabels = new HashMap<>();
+    private final Map<String, IconView> inputIcons = new HashMap<>();
     private final Map<String, TextView> modeButtons = new HashMap<>();
     private final TextView[] mcaccButtons = new TextView[6];
     private boolean rebuildPending = false;
@@ -198,10 +204,10 @@ public class MainActivity extends Activity implements Receiver.Listener {
         View spacer = new View(this);
         bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        powerBtn = u.text("⏻", 22, Ui.DIM);
-        powerBtn.setGravity(Gravity.CENTER);
+        powerBtn = new IconView(this, "power", true);
+        powerBtn.setIconScale(0.45f);
         powerBtn.setOnClickListener(v -> togglePower());
-        bar.addView(powerBtn, new LinearLayout.LayoutParams(u.dp(48), u.dp(48)));
+        bar.addView(powerBtn, new LinearLayout.LayoutParams(u.dp(52), u.dp(52)));
         return bar;
     }
 
@@ -217,16 +223,25 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private View buildTabBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setBackground(u.shape(0xFF141619, Ui.BORDER, 0));
+        String[] icons = {"home", "input", "mode", "sound", "radio", "setup"};
         for (int i = 0; i < TABS.length; i++) {
             final int idx = i;
-            TextView t = u.text(TABS[i], 11, Ui.DIM);
+            LinearLayout tab = u.column();
+            tab.setGravity(Gravity.CENTER_HORIZONTAL);
+            tab.setPadding(0, u.dp(8), 0, u.dp(8));
+            IconView ic = new IconView(this, icons[i], false);
+            ic.setIconScale(0.95f);
+            tabIcons[i] = ic;
+            tab.addView(ic, new LinearLayout.LayoutParams(u.dp(24), u.dp(24)));
+            TextView t = u.text(TABS[i], 10, Ui.DIM);
             t.setGravity(Gravity.CENTER);
             t.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
             t.setLetterSpacing(0.06f);
-            t.setPadding(0, u.dp(14), 0, u.dp(14));
-            t.setOnClickListener(v -> showPage(idx));
+            t.setPadding(0, u.dp(3), 0, 0);
+            tab.addView(t);
+            tab.setOnClickListener(v -> showPage(idx));
             tabViews[i] = t;
-            bar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            bar.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         return bar;
     }
@@ -252,22 +267,69 @@ public class MainActivity extends Activity implements Receiver.Listener {
         dl.setMargins(0, u.dp(10), 0, u.dp(4));
         c.addView(dial, dl);
 
-        muteBtn = u.button("MUTE", v -> toggleMute());
-        TextView down = u.button("VOL  −", v -> rx.send(zone == 0 ? "VD" : "ZD"));
-        TextView up = u.button("VOL  +", v -> rx.send(zone == 0 ? "VU" : "ZU"));
+        IconView down = new IconView(this, "minus", true);
+        IconView up = new IconView(this, "plus", true);
+        muteIcon = new IconView(this, "mute", true);
+        down.setOnClickListener(v -> rx.send(zone == 0 ? "VD" : "ZD"));
+        up.setOnClickListener(v -> rx.send(zone == 0 ? "VU" : "ZU"));
         down.setOnLongClickListener(v -> { repeat(zone == 0 ? "VD" : "ZD", 5); return true; });
         up.setOnLongClickListener(v -> { repeat(zone == 0 ? "VU" : "ZU", 5); return true; });
-        down.setTextSize(18);
-        up.setTextSize(18);
-        volumeRow = u.row(down, muteBtn, up);
-        c.addView(volumeRow);
+        muteIcon.setOnClickListener(v -> toggleMute());
+        volumeRow = new LinearLayout(this);
+        volumeRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rb = new LinearLayout.LayoutParams(u.dp(68), u.dp(68));
+        rb.setMargins(u.dp(14), 0, u.dp(14), 0);
+        volumeRow.addView(down, rb);
+        volumeRow.addView(muteIcon, new LinearLayout.LayoutParams(rb));
+        volumeRow.addView(up, new LinearLayout.LayoutParams(rb));
+        c.addView(volumeRow, u.fullWidth());
 
-        homeInfo = u.text("", 15, Ui.TEXT);
+        // input + mode tiles
+        LinearLayout inTile = tile();
+        inputTileIcon = new IconView(this, "hdmi", false);
+        inputTileIcon.setColor(Ui.ACCENT);
+        inputTileIcon.setIconScale(0.9f);
+        inTile.addView(inputTileIcon, new LinearLayout.LayoutParams(u.dp(34), u.dp(34)));
+        inputTileName = tileText(inTile, "INPUT");
+        inTile.setOnClickListener(v -> showPage(1));
+
+        LinearLayout mTile = tile();
+        IconView mIcon = new IconView(this, "mode", false);
+        mIcon.setColor(Ui.ACCENT);
+        mIcon.setIconScale(0.9f);
+        mTile.addView(mIcon, new LinearLayout.LayoutParams(u.dp(34), u.dp(34)));
+        modeTileName = tileText(mTile, "LISTENING MODE");
+        mTile.setOnClickListener(v -> showPage(2));
+        c.addView(u.row(inTile, mTile));
+
+        homeInfo = u.text("", 14, Ui.RED);
         homeInfo.setGravity(Gravity.CENTER);
-        homeInfo.setPadding(0, u.dp(14), 0, 0);
-        homeInfo.setLineSpacing(u.dp(4), 1f);
+        homeInfo.setPadding(0, u.dp(8), 0, 0);
         c.addView(homeInfo, u.fullWidth());
         return c;
+    }
+
+    private LinearLayout tile() {
+        LinearLayout t = new LinearLayout(this);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(u.dp(12), u.dp(12), u.dp(12), u.dp(12));
+        t.setBackground(u.buttonBg(false));
+        t.setClickable(true);
+        return t;
+    }
+
+    private TextView tileText(LinearLayout tile, String caption) {
+        LinearLayout col = u.column();
+        col.setPadding(u.dp(10), 0, 0, 0);
+        TextView cap = u.text(caption, 10, Ui.DIM);
+        cap.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        cap.setLetterSpacing(0.1f);
+        TextView name = u.text("--", 16, Ui.TEXT);
+        name.setSingleLine(true);
+        col.addView(cap);
+        col.addView(name);
+        tile.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return name;
     }
 
     private View buildInput() {
@@ -321,14 +383,21 @@ public class MainActivity extends Activity implements Receiver.Listener {
         c.addView(u.header("TONE CONTROL"));
         toneBtn = u.button("TONE", v -> tone(toneOn ? "0TO" : "1TO", "?TO", "?BA", "?TR"));
         c.addView(u.row(toneBtn));
-        bassVal = valueLabel();
-        bassRow = u.row(u.button("BASS  −", v -> tone("BD", "?BA")), bassVal,
-                u.button("BASS  +", v -> tone("BI", "?BA")));
-        c.addView(bassRow);
-        trebleVal = valueLabel();
-        trebleRow = u.row(u.button("TREBLE  −", v -> tone("TD", "?TR")), trebleVal,
-                u.button("TREBLE  +", v -> tone("TI", "?TR")));
-        c.addView(trebleRow);
+        eq = new EqualizerView(this);
+        eq.setOnChange((band, target) -> {
+            int cur = band == 0 ? bass : treble;
+            int n = Math.abs(target - cur);
+            if (n == 0) return;
+            // lower index = more dB
+            String cmd = band == 0 ? (target < cur ? "BI" : "BD") : (target < cur ? "TI" : "TD");
+            String[] cmds = new String[n + 1];
+            Arrays.fill(cmds, cmd);
+            cmds[n] = band == 0 ? "?BA" : "?TR";
+            if (!tone(cmds)) eq.setValues(bass, treble);
+        });
+        LinearLayout eqPanel = u.panel();
+        eqPanel.addView(eq);
+        c.addView(eqPanel, u.fullWidth());
         toneNote = u.text("Not available in this listening mode. Tone works in Stereo, "
                 + "Auto Surround and Standard modes, not in Advanced Surround, Direct or Pure Direct.", 12, Ui.DIM);
         toneNote.setPadding(u.dp(4), u.dp(4), 0, 0);
@@ -396,16 +465,17 @@ public class MainActivity extends Activity implements Receiver.Listener {
     }
 
     /** Tone commands: blocked by the receiver in some modes, so explain instead of doing nothing. */
-    private void tone(String... cmds) {
+    private boolean tone(String... cmds) {
         if (!Codes.toneAllowed(mode)) {
             Toast.makeText(this, "Tone control: not available in this listening mode", Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
         if (cmds.length > 0 && !toneOn && !cmds[0].endsWith("TO")) {
             Toast.makeText(this, "Switch TONE to ON first", Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
         rx.send(cmds);
+        return true;
     }
 
     private void repeat(String cmd, int n) {
@@ -489,6 +559,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         for (int i = 0; i < pages.length; i++) {
             pages[i].setVisibility(i == p ? View.VISIBLE : View.GONE);
             tabViews[i].setTextColor(i == p ? Ui.ACCENT : Ui.DIM);
+            tabIcons[i].setColor(i == p ? Ui.ACCENT : Ui.DIM);
         }
         if (rx.isConnected()) {
             if (p == 0) rx.send("?FL");
@@ -534,7 +605,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
         zoneHd.setTextColor(zone == 2 ? 0xFFFFFFFF : Ui.DIM);
 
         boolean on = power[zone];
-        powerBtn.setTextColor(!conn ? Ui.DIM : on ? Ui.ACCENT : Ui.RED);
+        powerBtn.setColor(!conn ? Ui.DIM : on ? Ui.ACCENT : Ui.RED);
+        powerBtn.setRing(!conn ? Ui.BORDER : on ? Ui.ACCENT : Ui.RED, conn);
 
         int v = vol[zone];
         if (zone == 2) {
@@ -551,22 +623,26 @@ public class MainActivity extends Activity implements Receiver.Listener {
             dial.setActive(conn && on);
         }
         volumeRow.setVisibility(zone == 2 ? View.GONE : View.VISIBLE);
-        u.select(muteBtn, mute[zone]);
+        muteIcon.setColor(mute[zone] ? Ui.RED : Ui.TEXT);
+        muteIcon.setRing(mute[zone] ? Ui.RED : Ui.BORDER, mute[zone]);
 
         frontDisplay.setVisibility(zone == 0 ? View.VISIBLE : View.GONE);
         frontDisplay.setText(display.isEmpty() ? (conn ? " " : "NOT CONNECTED") : display);
 
         String modeText = mode == null ? "--" : Codes.modeName(mode) != null ? Codes.modeName(mode) : mode;
-        String info = (conn ? (on ? "" : "STANDBY\n") : "")
-                + "Input:  " + inputName(input[zone]);
-        if (zone == 0) info += "\nMode:  " + modeText;
-        homeInfo.setText(info);
+        homeInfo.setText(conn && !on ? "STANDBY" : "");
+        inputTileName.setText(inputName(input[zone]));
+        inputTileIcon.setType(input[zone] == null ? "hdmi" : Icons.forInput(input[zone]));
+        modeTileName.setText(zone == 0 ? modeText : "main zone only");
 
         inputTitle.setText(zone == 0 ? "INPUT SELECT — MAIN ZONE"
                 : zone == 1 ? "INPUT SELECT — ZONE 2" : "INPUT SELECT — HDZONE");
         prevNextRow.setVisibility(zone == 0 ? View.VISIBLE : View.GONE);
-        for (Map.Entry<String, TextView> e : inputButtons.entrySet()) {
-            u.select(e.getValue(), e.getKey().equals(input[zone]));
+        for (Map.Entry<String, LinearLayout> e : inputButtons.entrySet()) {
+            boolean sel = e.getKey().equals(input[zone]);
+            e.getValue().setBackground(u.buttonBg(sel));
+            inputLabels.get(e.getKey()).setTextColor(sel ? 0xFFFFFFFF : Ui.TEXT);
+            inputIcons.get(e.getKey()).setColor(sel ? Ui.ACCENT : Ui.DIM);
         }
 
         modeNote.setVisibility(zone != 0 ? View.VISIBLE : View.GONE);
@@ -578,13 +654,10 @@ public class MainActivity extends Activity implements Receiver.Listener {
         u.select(toneBtn, toneOn);
         toneBtn.setText(toneOn ? "TONE: ON" : "TONE: BYPASS");
         boolean toneOk = Codes.toneAllowed(mode);
-        float a = toneOk ? 1f : 0.4f;
-        toneBtn.setAlpha(a);
-        bassRow.setAlpha(toneOk && toneOn ? 1f : 0.4f);
-        trebleRow.setAlpha(toneOk && toneOn ? 1f : 0.4f);
+        toneBtn.setAlpha(toneOk ? 1f : 0.4f);
+        eq.setActive(toneOk && toneOn);
+        eq.setValues(bass, treble);
         toneNote.setVisibility(toneOk ? View.GONE : View.VISIBLE);
-        bassVal.setText(toneDb(bass));
-        trebleVal.setText(toneDb(treble));
         u.select(phaseBtn, phaseOn);
         for (int i = 0; i < 4; i++) u.select(speakerBtns[i], speakers == i);
         for (int i = 0; i < 3; i++) u.select(hdmiBtns[i], hdmiOut == i);
@@ -608,11 +681,29 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private void rebuildInputs() {
         inputGrid.removeAllViews();
         inputButtons.clear();
+        inputLabels.clear();
+        inputIcons.clear();
         for (Map.Entry<String, String> e : inputNames.entrySet()) {
             final String code = e.getKey();
-            TextView b = u.button(e.getValue(), v -> selectInput(code));
-            inputGrid.addView(b, u.cell());
-            inputButtons.put(code, b);
+            LinearLayout t = u.column();
+            t.setGravity(Gravity.CENTER_HORIZONTAL);
+            t.setPadding(u.dp(4), u.dp(12), u.dp(4), u.dp(10));
+            t.setBackground(u.buttonBg(false));
+            t.setClickable(true);
+            t.setOnClickListener(v -> selectInput(code));
+            IconView ic = new IconView(this, Icons.forInput(code), false);
+            ic.setColor(Ui.DIM);
+            ic.setIconScale(0.95f);
+            t.addView(ic, new LinearLayout.LayoutParams(u.dp(32), u.dp(32)));
+            TextView label = u.text(e.getValue(), 12, Ui.TEXT);
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+            label.setPadding(0, u.dp(6), 0, 0);
+            t.addView(label);
+            inputGrid.addView(t, u.cell());
+            inputButtons.put(code, t);
+            inputLabels.put(code, label);
+            inputIcons.put(code, ic);
         }
         refresh();
     }
