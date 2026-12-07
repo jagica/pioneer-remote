@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- dark track, 270 degrees -->
+    <path android:strokeColor="#FF2E3238" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M38.44,69.56 A22,22 0 1,1 69.56,69.56" />
+    <!-- glow -->
+    <path android:strokeColor="#401E9BFF" android:strokeWidth="11" android:strokeLineCap="round"
+        android:pathData="M38.44,69.56 A22,22 0 1,1 72.02,41.38" />
+    <!-- blue arc -->
+    <path android:strokeColor="#FF1E9BFF" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M38.44,69.56 A22,22 0 1,1 72.02,41.38" />
+    <!-- knob -->
+    <path android:fillColor="#FF2A2D33"
+        android:pathData="M54,40 A14,14 0 1,1 54,68 A14,14 0 1,1 54,40 Z" />
+    <!-- pointer -->
+    <path android:fillColor="#FF4FD3FF"
+        android:pathData="M61.37,46.34 A2.5,2.5 0 1,1 61.37,51.34 A2.5,2.5 0 1,1 61.37,46.34 Z" />
+</vector>
