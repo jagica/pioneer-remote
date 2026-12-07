@@ -80,6 +80,14 @@ final class Codes {
         });
     }
 
+    /** Tone control is refused (E02) in Advanced Surround, Direct and Pure Direct. */
+    static boolean toneAllowed(String mode) {
+        if (mode == null) return true;
+        if (mode.equals("0007") || mode.equals("0008")) return false;
+        for (String[] m : MODES.get("ADVANCED SURROUND")) if (m[0].equals(mode)) return false;
+        return true;
+    }
+
     /** Name of a listening mode code, or null. */
     static String modeName(String code) {
         for (String[][] group : MODES.values()) {

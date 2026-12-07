@@ -21,6 +21,7 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -94,7 +95,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private TextView zoneMain, zone2, zoneHd, powerBtn, statusDot, statusText;
     private final TextView[] speakerBtns = new TextView[4];
     private final TextView[] hdmiBtns = new TextView[3];
-    private LinearLayout volumeRow;
+    private LinearLayout volumeRow, bassRow, trebleRow;
+    private TextView toneNote;
     private TextView frontDisplay, homeInfo, muteBtn, inputTitle, modeNote, tunerDisplay, tunerPresetView;
     private TextView toneBtn, bassVal, trebleVal, phaseBtn;
     private LinearLayout prevNextRow;
@@ -317,14 +319,20 @@ public class MainActivity extends Activity implements Receiver.Listener {
         c.addView(mc, u.fullWidth());
 
         c.addView(u.header("TONE CONTROL"));
-        toneBtn = u.button("TONE", v -> rx.send(toneOn ? "0TO" : "1TO", "?TO", "?BA", "?TR"));
+        toneBtn = u.button("TONE", v -> tone(toneOn ? "0TO" : "1TO", "?TO", "?BA", "?TR"));
         c.addView(u.row(toneBtn));
         bassVal = valueLabel();
-        c.addView(u.row(u.button("BASS  −", v -> rx.send("BD", "?BA")), bassVal,
-                u.button("BASS  +", v -> rx.send("BI", "?BA"))));
+        bassRow = u.row(u.button("BASS  −", v -> tone("BD", "?BA")), bassVal,
+                u.button("BASS  +", v -> tone("BI", "?BA")));
+        c.addView(bassRow);
         trebleVal = valueLabel();
-        c.addView(u.row(u.button("TREBLE  −", v -> rx.send("TD", "?TR")), trebleVal,
-                u.button("TREBLE  +", v -> rx.send("TI", "?TR"))));
+        trebleRow = u.row(u.button("TREBLE  −", v -> tone("TD", "?TR")), trebleVal,
+                u.button("TREBLE  +", v -> tone("TI", "?TR")));
+        c.addView(trebleRow);
+        toneNote = u.text("Not available in this listening mode. Tone works in Stereo, "
+                + "Auto Surround and Standard modes, not in Advanced Surround, Direct or Pure Direct.", 12, Ui.DIM);
+        toneNote.setPadding(u.dp(4), u.dp(4), 0, 0);
+        c.addView(toneNote);
 
         c.addView(u.header("SPEAKERS"));
         String[] spk = {"OFF", "A", "B", "A + B"};
@@ -385,6 +393,19 @@ public class MainActivity extends Activity implements Receiver.Listener {
             settingViews.put(st.key, val);
         }
         return r;
+    }
+
+    /** Tone commands: blocked by the receiver in some modes, so explain instead of doing nothing. */
+    private void tone(String... cmds) {
+        if (!Codes.toneAllowed(mode)) {
+            Toast.makeText(this, "Tone control: not available in this listening mode", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (cmds.length > 0 && !toneOn && !cmds[0].endsWith("TO")) {
+            Toast.makeText(this, "Switch TONE to ON first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        rx.send(cmds);
     }
 
     private void repeat(String cmd, int n) {
@@ -556,6 +577,12 @@ public class MainActivity extends Activity implements Receiver.Listener {
         for (int i = 0; i < 6; i++) u.select(mcaccButtons[i], mcacc == i + 1);
         u.select(toneBtn, toneOn);
         toneBtn.setText(toneOn ? "TONE: ON" : "TONE: BYPASS");
+        boolean toneOk = Codes.toneAllowed(mode);
+        float a = toneOk ? 1f : 0.4f;
+        toneBtn.setAlpha(a);
+        bassRow.setAlpha(toneOk && toneOn ? 1f : 0.4f);
+        trebleRow.setAlpha(toneOk && toneOn ? 1f : 0.4f);
+        toneNote.setVisibility(toneOk ? View.GONE : View.VISIBLE);
         bassVal.setText(toneDb(bass));
         trebleVal.setText(toneDb(treble));
         u.select(phaseBtn, phaseOn);
@@ -732,6 +759,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 return;
             } else if (l.startsWith("SR") && l.length() >= 6) {
                 mode = l.substring(2, 6);
+                if (page == 3) rx.send("?TO", "?BA", "?TR");
             } else if (l.startsWith("BA") && l.length() >= 4) {
                 bass = Integer.parseInt(l.substring(2, 4));
             } else if (l.startsWith("TR") && l.length() >= 4) {
@@ -742,6 +770,9 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 phaseOn = !l.equals("IS0");
             } else if (l.startsWith("MC") && l.length() >= 3) {
                 mcacc = l.charAt(2) - '0';
+            } else if (l.equals("E02")) {
+                Toast.makeText(this, "Receiver: not available now", Toast.LENGTH_SHORT).show();
+                return;
             } else {
                 return; // R, E04, E06 ...: ignored
             }
