@@ -451,6 +451,15 @@ public class MainActivity extends Activity implements Receiver.Listener {
         help.setLineSpacing(u.dp(3), 1f);
         help.setPadding(u.dp(4), 0, 0, 0);
         c.addView(help);
+
+        String ver = "?";
+        try {
+            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        TextView version = u.text("App version " + ver, 13, Ui.ACCENT);
+        version.setPadding(u.dp(4), u.dp(18), 0, 0);
+        c.addView(version);
         return c;
     }
 
