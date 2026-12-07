@@ -46,7 +46,7 @@ import java.util.concurrent.Future;
  */
 public class MainActivity extends Activity implements Receiver.Listener {
 
-    private static final String[] TABS = {"HOME", "INPUT", "MODE", "SOUND", "TUNER", "SETUP"};
+    private static final String[] TABS = {"HOME", "INPUT", "MODE", "SOUND", "TUNER", "BACKUP", "SETUP"};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Ui u;
@@ -169,7 +169,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
         pages[2] = scroll(buildMode());
         pages[3] = scroll(buildSound());
         pages[4] = scroll(buildTuner());
-        pages[5] = scroll(buildSetup());
+        pages[5] = scroll(buildBackup());
+        pages[6] = scroll(buildSetup());
         for (View p : pages) content.addView(p);
 
         root.addView(buildTabBar());
@@ -177,7 +178,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
         inputNames.putAll(Codes.DEFAULT_INPUTS);
         rebuildInputs();
-        showPage(ipField.getText().toString().trim().isEmpty() ? 5 : 0);
+        showPage(ipField.getText().toString().trim().isEmpty() ? 6 : 0);
         refresh();
     }
 
@@ -238,7 +239,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private View buildTabBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setBackground(u.shape(0xFF141619, Ui.BORDER, 0));
-        String[] icons = {"home", "input", "mode", "sound", "radio", "setup"};
+        String[] icons = {"home", "input", "mode", "sound", "radio", "backup", "setup"};
         for (int i = 0; i < TABS.length; i++) {
             final int idx = i;
             LinearLayout tab = u.column();
@@ -672,6 +673,157 @@ public class MainActivity extends Activity implements Receiver.Listener {
         return c;
     }
 
+    // ================================================================= backup
+
+    /** Sound settings read by the scan of 7 Dec 2026 (MCACC M2), before any change. */
+    private static final String ORIGINAL = "MC=2;TO=0;BA=6;TR=6;IS=0;"
+            + "L__=50;R__=50;C__=50;SL_=50;SR_=50;SBL=50;SBR=50;SW_=50;"
+            + "ATA=1;ATC=1;ATD=1;ATE=97;ATF=0;ATG=0;ATH=0;ATI=1;ATL=1;ATM=0;ATO=0;"
+            + "ATP=3;ATQ=0;ATR=50;ATS=0;ATT=5";
+    private final TextView[] slotInfo = new TextView[3];
+
+    private View buildBackup() {
+        LinearLayout c = pageColumn();
+        c.addView(u.header("ORIGINAL SETTINGS"));
+        LinearLayout orig = u.panel();
+        TextView oi = u.text("Read from your receiver on 7 Dec 2026, before any change (MCACC M2).\n"
+                + "All speaker levels 0 dB, tone bypass, bass/treble 0 dB, audio parameters as found.",
+                13, Ui.DIM);
+        oi.setLineSpacing(u.dp(2), 1f);
+        oi.setPadding(u.dp(4), u.dp(2), u.dp(4), u.dp(8));
+        orig.addView(oi);
+        orig.addView(u.row(u.button("RESTORE ORIGINAL", v -> restore(decode(ORIGINAL), "Original"))));
+        c.addView(orig, u.fullWidth());
+
+        c.addView(u.header("MY SNAPSHOTS"));
+        for (int i = 0; i < 3; i++) {
+            final int slot = i;
+            LinearLayout p = u.panel();
+            TextView title = u.text("Snapshot " + (i + 1), 15, Ui.TEXT);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setPadding(u.dp(4), 0, 0, 0);
+            p.addView(title);
+            slotInfo[i] = u.text("", 13, Ui.DIM);
+            slotInfo[i].setPadding(u.dp(4), u.dp(2), 0, u.dp(6));
+            p.addView(slotInfo[i]);
+            p.addView(u.row(u.button("SAVE CURRENT", v -> saveSlot(slot)),
+                    u.button("RESTORE", v -> restoreSlot(slot))));
+            c.addView(p, u.fullWidth());
+        }
+
+        TextView note = u.text("Saved: the 8 speaker levels, tone, bass, treble, phase control and the audio "
+                + "parameters. Restore writes them into the MCACC memory in use. Bass and treble can "
+                + "only be restored in Stereo, Auto Surround or Standard modes.", 12, Ui.DIM);
+        note.setLineSpacing(u.dp(2), 1f);
+        note.setPadding(u.dp(4), u.dp(8), 0, 0);
+        c.addView(note);
+        updateSlots();
+        return c;
+    }
+
+    private void updateSlots() {
+        for (int i = 0; i < 3; i++) {
+            String data = prefs.getString("slot" + i, null);
+            String when = prefs.getString("slot" + i + "_when", "");
+            if (data == null) {
+                slotInfo[i].setText("Empty");
+            } else {
+                Map<String, Integer> m = decode(data);
+                Integer mc = m.get("MC");
+                slotInfo[i].setText("Saved " + when + (mc != null && mc > 0 ? "  ·  MCACC M" + mc : ""));
+            }
+        }
+    }
+
+    private Map<String, Integer> capture() {
+        Map<String, Integer> m = new java.util.LinkedHashMap<>();
+        m.put("MC", mcacc);
+        m.put("TO", toneOn ? 1 : 0);
+        m.put("BA", bass);
+        m.put("TR", treble);
+        m.put("IS", phaseOn ? 1 : 0);
+        for (String[] ch : CHANNELS) if (levels.containsKey(ch[0])) m.put(ch[0], levels.get(ch[0]));
+        for (Setting st : settings) if (st.value >= 0) m.put(st.key, st.value);
+        return m;
+    }
+
+    private static String encode(Map<String, Integer> m) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : m.entrySet()) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    private static Map<String, Integer> decode(String s) {
+        Map<String, Integer> m = new java.util.LinkedHashMap<>();
+        for (String part : s.split(";")) {
+            int i = part.indexOf('=');
+            if (i > 0) {
+                try {
+                    m.put(part.substring(0, i), Integer.parseInt(part.substring(i + 1)));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return m;
+    }
+
+    private void saveSlot(int slot) {
+        if (!rx.isConnected() || levels.size() < CHANNELS.length) {
+            Toast.makeText(this, "Connect first and wait until the levels are read", Toast.LENGTH_SHORT).show();
+            if (rx.isConnected()) querySound();
+            return;
+        }
+        String when = new java.text.SimpleDateFormat("d MMM yyyy, HH:mm", Locale.UK).format(new java.util.Date());
+        prefs.edit().putString("slot" + slot, encode(capture())).putString("slot" + slot + "_when", when).apply();
+        updateSlots();
+        Toast.makeText(this, "Snapshot " + (slot + 1) + " saved", Toast.LENGTH_SHORT).show();
+    }
+
+    private void restoreSlot(int slot) {
+        String data = prefs.getString("slot" + slot, null);
+        if (data == null) {
+            Toast.makeText(this, "Snapshot " + (slot + 1) + " is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        restore(decode(data), "Snapshot " + (slot + 1));
+    }
+
+    /** Send everything in m back to the receiver. */
+    private void restore(Map<String, Integer> m, String name) {
+        if (!rx.isConnected()) {
+            Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> cmds = new ArrayList<>();
+        // speaker levels
+        Map<String, Integer> lv = new HashMap<>();
+        for (String[] ch : CHANNELS) if (m.containsKey(ch[0])) lv.put(ch[0], m.get(ch[0]));
+        if (!lv.isEmpty()) setLevels(lv);
+        // audio parameters
+        for (Setting st : settings) if (m.containsKey(st.key)) cmds.add(st.set(m.get(st.key)));
+        if (m.containsKey("IS")) cmds.add(m.get("IS") + "IS");
+        // bass / treble in steps (tone must be ON while stepping)
+        boolean toneOk = Codes.toneAllowed(mode);
+        if (toneOk && m.containsKey("BA") && m.containsKey("TR")) {
+            cmds.add("1TO");
+            int db = m.get("BA") - bass;
+            for (int i = 0; i < Math.abs(db); i++) cmds.add(db < 0 ? "BI" : "BD");
+            int dt = m.get("TR") - treble;
+            for (int i = 0; i < Math.abs(dt); i++) cmds.add(dt < 0 ? "TI" : "TD");
+            if (m.containsKey("TO")) cmds.add(m.get("TO") + "TO");
+        }
+        rx.send(cmds.toArray(new String[0]));
+        querySound();
+        Integer mc = m.get("MC");
+        String msg = name + " restored" + (mc != null && mc > 0 && mc != mcacc
+                ? " (saved from M" + mc + ", now in M" + mcacc + ")" : "")
+                + (toneOk ? "" : ". Tone/bass/treble skipped: not available in this mode");
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    }
+
     private View buildSetup() {
         LinearLayout c = pageColumn();
         c.addView(u.header("RECEIVER"));
@@ -719,7 +871,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         }
         if (rx.isConnected()) {
             if (p == 0) rx.send("?FL");
-            if (p == 3) querySound();
+            if (p == 3 || p == 5) querySound();
             if (p == 4) rx.send("?FR", "?PR");
         }
     }
@@ -899,7 +1051,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
     private void togglePower() {
         if (!rx.isConnected()) {
-            showPage(5);
+            showPage(6);
             return;
         }
         if (zone == 0) {
@@ -952,7 +1104,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         String ip = ipField.getText().toString().trim();
         if (ip.isEmpty()) {
             statusText.setText("Enter the receiver IP, or tap Scan.");
-            showPage(5);
+            showPage(6);
             return;
         }
         prefs.edit().putString("ip", ip).apply();
@@ -970,7 +1122,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         if (fresh) {
             for (String code : Codes.INPUT_CODES) rx.send("?RGB" + code);
         }
-        if (page == 5) showPage(0);
+        if (page == 6) showPage(0);
         refresh();
     }
 

@@ -178,6 +178,17 @@ final class Icons {
                     c.drawLine(xs[i] - 2.5f, ks[i], xs[i] + 2.5f, ks[i], p);
                 }
                 break;
+            case "backup":
+                path.moveTo(4, 3);
+                path.lineTo(17, 3);
+                path.lineTo(21, 7);
+                path.lineTo(21, 21);
+                path.lineTo(3, 21);
+                path.lineTo(3, 3);
+                c.drawPath(path, p);
+                c.drawRect(7, 3, 15, 8, p);
+                c.drawRect(6, 13, 18, 21, p);
+                break;
             case "setup":
                 c.drawCircle(12, 12, 3.2f, p);
                 c.drawCircle(12, 12, 7, p);
