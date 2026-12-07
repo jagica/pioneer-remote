@@ -14,7 +14,18 @@ final class Codes {
     static final String[] INPUT_CODES = {
             "00", "01", "02", "03", "04", "05", "06", "10", "12", "13", "14", "15",
             "17", "19", "20", "21", "22", "23", "24", "25", "26", "27", "31", "33",
-            "38", "40", "41", "44", "45", "46", "47", "48", "49", "53"};
+            "34", "35", "38", "40", "41", "44", "45", "46", "47", "48", "49", "53"};
+
+    /** Display order of inputs (codes not listed go last, by code). */
+    static final String[] INPUT_ORDER = {
+            "25", "04", "06", "15", "19", "20", "21", "22", "23", "24", "34", "35",
+            "05", "01", "02", "00", "10", "03", "12", "17", "13",
+            "38", "44", "45", "53", "41", "33"};
+
+    static int inputRank(String code) {
+        for (int i = 0; i < INPUT_ORDER.length; i++) if (INPUT_ORDER[i].equals(code)) return i;
+        return 100 + Integer.parseInt(code);
+    }
 
     /** Used only if the receiver does not return input names. */
     static final Map<String, String> DEFAULT_INPUTS = new TreeMap<>();

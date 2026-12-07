@@ -28,6 +28,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -51,25 +53,54 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private SharedPreferences prefs;
 
     // ---- receiver state (index 0 = main zone, 1 = zone 2)
-    private int zone = 0;
-    private final boolean[] power = new boolean[2];
-    private final int[] vol = new int[2];
-    private final boolean[] mute = new boolean[2];
-    private final String[] input = new String[2];
+    private int zone = 0; // 0 main, 1 zone 2, 2 HDZone
+    private final boolean[] power = new boolean[3];
+    private final int[] vol = new int[3];
+    private final boolean[] mute = new boolean[3];
+    private final String[] input = new String[3];
+    private int speakers = -1, hdmiOut = -1;
     private String mode = null;
     private int bass = 6, treble = 6;
-    private boolean toneOn = false, phaseOn = false, retrieverOn = false;
+    private boolean toneOn = false, phaseOn = false;
     private int mcacc = 0;
     private String display = "", tunerFreq = "--", tunerPreset = "";
-    private final Map<String, String> inputNames = new TreeMap<>();
+    private final Map<String, String> inputNames = new TreeMap<>(Comparator.comparingInt(Codes::inputRank));
+
+    private final List<Setting> settings = Arrays.asList(
+            Setting.toggle("ATA", "Sound Retriever"),
+            Setting.toggle("ATC", "EQ (MCACC)"),
+            Setting.toggle("ATD", "Standing Wave"),
+            Setting.names("ATH", "Dialog Enhancement", 1, "OFF", "FLAT", "+1", "+2", "+3", "+4"),
+            Setting.names("ATL", "Dynamic Range", 1, "OFF", "AUTO", "MID", "MAX"),
+            Setting.toggle("ATI", "Hi-Bit"),
+            Setting.toggle("ATG", "Digital Noise Red."),
+            Setting.toggle("ATW", "Loudness"),
+            Setting.names("ATJ", "Dual Mono", 1, "MAIN/SUB", "MAIN", "SUB"),
+            Setting.toggle("ATK", "Fixed PCM"),
+            Setting.names("ATM", "LFE Attenuation", 2, "0 dB", "-5 dB", "-10 dB", "-15 dB", "-20 dB", "OFF"),
+            Setting.stepper("ATE", "Phase Ctrl Plus", 0, 16, 2, 1, v -> v == 97 ? "AUTO" : v + " ms"),
+            Setting.toggle("ATO", "Auto Delay"),
+            Setting.stepper("ATF", "Sound Delay", 0, 800, 3, 5, v -> String.valueOf(v)),
+            Setting.stepper("ATP", "Center Width", 0, 7, 2, 1, v -> String.valueOf(v)),
+            Setting.toggle("ATQ", "Panorama"),
+            Setting.stepper("ATR", "Dimension", 47, 53, 2, 1, v -> (v > 50 ? "+" : "") + (v - 50)),
+            Setting.stepper("ATS", "Center Image", 0, 10, 2, 1, v -> String.format(Locale.US, "%.1f", v / 10.0)),
+            Setting.stepper("ATT", "Effect", 1, 9, 2, 1, v -> (v * 10) + " %"),
+            Setting.names("ATU", "Height Gain", 1, "LOW", "MID", "HIGH"));
+    /** Index of the first Pro Logic / Neo:6 setting (shown under its own header). */
+    private static final int PL_FIRST = 14;
+    private final Map<String, TextView> settingViews = new HashMap<>();
 
     // ---- views
     private final View[] pages = new View[TABS.length];
     private final TextView[] tabViews = new TextView[TABS.length];
     private int page = 0;
-    private TextView zoneMain, zone2, powerBtn, statusDot, statusText;
+    private TextView zoneMain, zone2, zoneHd, powerBtn, statusDot, statusText;
+    private final TextView[] speakerBtns = new TextView[4];
+    private final TextView[] hdmiBtns = new TextView[3];
+    private LinearLayout volumeRow;
     private TextView frontDisplay, homeInfo, muteBtn, inputTitle, modeNote, tunerDisplay, tunerPresetView;
-    private TextView toneBtn, bassVal, trebleVal, phaseBtn, retrieverBtn;
+    private TextView toneBtn, bassVal, trebleVal, phaseBtn;
     private LinearLayout prevNextRow;
     private VolumeDial dial;
     private GridLayout inputGrid;
@@ -158,10 +189,12 @@ public class MainActivity extends Activity implements Receiver.Listener {
         LinearLayout seg = new LinearLayout(this);
         seg.setBackground(u.shape(Ui.BTN, Ui.BORDER, 18));
         seg.setPadding(u.dp(3), u.dp(3), u.dp(3), u.dp(3));
-        zoneMain = segment("MAIN ZONE", v -> setZone(0));
+        zoneMain = segment("MAIN", v -> setZone(0));
         zone2 = segment("ZONE 2", v -> setZone(1));
+        zoneHd = segment("HDZONE", v -> setZone(2));
         seg.addView(zoneMain);
         seg.addView(zone2);
+        seg.addView(zoneHd);
         bar.addView(seg);
 
         View spacer = new View(this);
@@ -178,7 +211,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         TextView t = u.text(label, 12, Ui.DIM);
         t.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         t.setLetterSpacing(0.08f);
-        t.setPadding(u.dp(14), u.dp(7), u.dp(14), u.dp(7));
+        t.setPadding(u.dp(11), u.dp(7), u.dp(11), u.dp(7));
         t.setOnClickListener(l);
         return t;
     }
@@ -224,9 +257,12 @@ public class MainActivity extends Activity implements Receiver.Listener {
         muteBtn = u.button("MUTE", v -> toggleMute());
         TextView down = u.button("VOL  −", v -> rx.send(zone == 0 ? "VD" : "ZD"));
         TextView up = u.button("VOL  +", v -> rx.send(zone == 0 ? "VU" : "ZU"));
+        down.setOnLongClickListener(v -> { repeat(zone == 0 ? "VD" : "ZD", 5); return true; });
+        up.setOnLongClickListener(v -> { repeat(zone == 0 ? "VU" : "ZU", 5); return true; });
         down.setTextSize(18);
         up.setTextSize(18);
-        c.addView(u.row(down, muteBtn, up));
+        volumeRow = u.row(down, muteBtn, up);
+        c.addView(volumeRow);
 
         homeInfo = u.text("", 15, Ui.TEXT);
         homeInfo.setGravity(Gravity.CENTER);
@@ -290,14 +326,71 @@ public class MainActivity extends Activity implements Receiver.Listener {
         c.addView(u.row(u.button("TREBLE  −", v -> rx.send("TD", "?TR")), trebleVal,
                 u.button("TREBLE  +", v -> rx.send("TI", "?TR"))));
 
-        c.addView(u.header("SOUND OPTIONS"));
-        phaseBtn = u.button("PHASE CONTROL", v -> rx.send(phaseOn ? "0IS" : "1IS", "?IS"));
-        retrieverBtn = u.button("SOUND RETRIEVER", v -> rx.send(retrieverOn ? "0ATA" : "1ATA", "?ATA"));
-        c.addView(u.row(phaseBtn, retrieverBtn));
+        c.addView(u.header("SPEAKERS"));
+        String[] spk = {"OFF", "A", "B", "A + B"};
+        for (int i = 0; i < 4; i++) {
+            final int n = i;
+            speakerBtns[i] = u.button(spk[i], v -> rx.send(n + "SPK", "?SPK"));
+        }
+        c.addView(u.row(speakerBtns));
 
-        c.addView(u.header("DISPLAY"));
-        c.addView(u.row(u.button("DIMMER", v -> rx.send("SAA"))));
+        c.addView(u.header("HDMI OUTPUT"));
+        String[] ho = {"ALL", "OUT 1", "OUT 2"};
+        for (int i = 0; i < 3; i++) {
+            final int n = i;
+            hdmiBtns[i] = u.button(ho[i], v -> rx.send(n + "HO", "?HO"));
+        }
+        c.addView(u.row(hdmiBtns));
+
+        c.addView(u.header("AUDIO PARAMETERS"));
+        phaseBtn = u.button("PHASE CONTROL", v -> rx.send(phaseOn ? "0IS" : "1IS", "?IS"));
+        c.addView(u.row(phaseBtn, u.button("DIMMER", v -> rx.send("SAA"))));
+        LinearLayout p1 = u.panel();
+        for (int i = 0; i < PL_FIRST; i++) p1.addView(settingRow(settings.get(i)));
+        c.addView(p1, u.fullWidth());
+
+        c.addView(u.header("PRO LOGIC II / NEO:6 / PLIIz"));
+        LinearLayout p2 = u.panel();
+        for (int i = PL_FIRST; i < settings.size(); i++) p2.addView(settingRow(settings.get(i)));
+        c.addView(p2, u.fullWidth());
+
+        TextView note = u.text("Some settings only work with certain listening modes or sources.", 12, Ui.DIM);
+        note.setPadding(u.dp(4), u.dp(6), 0, 0);
+        c.addView(note);
         return c;
+    }
+
+    /** One line: label, then a toggle button or − value +. */
+    private View settingRow(final Setting st) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = u.text(st.label, 14, Ui.TEXT);
+        label.setPadding(u.dp(6), 0, 0, 0);
+        r.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
+        if (st.toggle) {
+            TextView b = u.button("--", v -> rx.send(st.set(st.next(1)), st.query()));
+            r.addView(b, u.weight(1f));
+            settingViews.put(st.key, b);
+        } else {
+            TextView minus = u.button("−", v -> rx.send(st.set(st.next(-1)), st.query()));
+            TextView val = u.text("--", 14, Ui.ACCENT);
+            val.setGravity(Gravity.CENTER);
+            TextView plus = u.button("+", v -> rx.send(st.set(st.next(1)), st.query()));
+            LinearLayout box = new LinearLayout(this);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.addView(minus, new LinearLayout.LayoutParams(u.dp(44), u.dp(44)));
+            box.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(plus, new LinearLayout.LayoutParams(u.dp(44), u.dp(44)));
+            r.addView(box, u.weight(1f));
+            settingViews.put(st.key, val);
+        }
+        return r;
+    }
+
+    private void repeat(String cmd, int n) {
+        String[] c = new String[n];
+        Arrays.fill(c, cmd);
+        rx.send(c);
     }
 
     private TextView valueLabel() {
@@ -369,17 +462,23 @@ public class MainActivity extends Activity implements Receiver.Listener {
         }
         if (rx.isConnected()) {
             if (p == 0) rx.send("?FL");
-            if (p == 3) rx.send("?MC", "?TO", "?BA", "?TR", "?IS", "?ATA");
+            if (p == 3) querySound();
             if (p == 4) rx.send("?FR", "?PR");
         }
     }
 
+    private void querySound() {
+        rx.send("?MC", "?TO", "?BA", "?TR", "?IS", "?SPK", "?HO");
+        for (Setting st : settings) rx.send(st.query());
+    }
+
     private void setZone(int z) {
         zone = z;
-        dial.setMax(z == 0 ? 185 : 81);
+        dial.setMax(z == 1 ? 81 : 185);
         if (rx.isConnected()) {
             if (z == 0) rx.send("?P", "?V", "?M", "?F");
-            else rx.send("?AP", "?ZV", "?Z2M", "?ZS");
+            else if (z == 1) rx.send("?AP", "?ZV", "?Z2M", "?ZS");
+            else rx.send("?ZEP", "?ZEA");
         }
         rebuildInputs();
         refresh();
@@ -399,17 +498,29 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
         zoneMain.setBackground(zone == 0 ? u.shape(Ui.ACCENT, 0, 16) : null);
         zone2.setBackground(zone == 1 ? u.shape(Ui.ACCENT, 0, 16) : null);
+        zoneHd.setBackground(zone == 2 ? u.shape(Ui.ACCENT, 0, 16) : null);
         zoneMain.setTextColor(zone == 0 ? 0xFFFFFFFF : Ui.DIM);
         zone2.setTextColor(zone == 1 ? 0xFFFFFFFF : Ui.DIM);
+        zoneHd.setTextColor(zone == 2 ? 0xFFFFFFFF : Ui.DIM);
 
         boolean on = power[zone];
         powerBtn.setTextColor(!conn ? Ui.DIM : on ? Ui.ACCENT : Ui.RED);
 
         int v = vol[zone];
-        dial.setCaption(zone == 0 ? "MAIN ZONE" : "ZONE 2", "dB");
-        dial.setValue(v, zone == 0 ? Codes.mainDb(v) : Codes.zone2Db(v));
-        dial.setMuted(mute[zone]);
-        dial.setActive(conn && on);
+        if (zone == 2) {
+            dial.setCaption("HDZONE", "no volume control");
+            dial.setValue(0, "—");
+            dial.setMuted(false);
+            dial.setActive(false);
+            dial.setEnabled(false);
+        } else {
+            dial.setEnabled(true);
+            dial.setCaption(zone == 0 ? "MAIN ZONE" : "ZONE 2", "dB");
+            dial.setValue(v, zone == 0 ? Codes.mainDb(v) : Codes.zone2Db(v));
+            dial.setMuted(mute[zone]);
+            dial.setActive(conn && on);
+        }
+        volumeRow.setVisibility(zone == 2 ? View.GONE : View.VISIBLE);
         u.select(muteBtn, mute[zone]);
 
         frontDisplay.setVisibility(zone == 0 ? View.VISIBLE : View.GONE);
@@ -421,13 +532,14 @@ public class MainActivity extends Activity implements Receiver.Listener {
         if (zone == 0) info += "\nMode:  " + modeText;
         homeInfo.setText(info);
 
-        inputTitle.setText(zone == 0 ? "INPUT SELECT — MAIN ZONE" : "INPUT SELECT — ZONE 2");
+        inputTitle.setText(zone == 0 ? "INPUT SELECT — MAIN ZONE"
+                : zone == 1 ? "INPUT SELECT — ZONE 2" : "INPUT SELECT — HDZONE");
         prevNextRow.setVisibility(zone == 0 ? View.VISIBLE : View.GONE);
         for (Map.Entry<String, TextView> e : inputButtons.entrySet()) {
             u.select(e.getValue(), e.getKey().equals(input[zone]));
         }
 
-        modeNote.setVisibility(zone == 1 ? View.VISIBLE : View.GONE);
+        modeNote.setVisibility(zone != 0 ? View.VISIBLE : View.GONE);
         for (Map.Entry<String, TextView> e : modeButtons.entrySet()) {
             u.select(e.getValue(), e.getKey().equals(mode));
         }
@@ -438,7 +550,14 @@ public class MainActivity extends Activity implements Receiver.Listener {
         bassVal.setText(toneDb(bass));
         trebleVal.setText(toneDb(treble));
         u.select(phaseBtn, phaseOn);
-        u.select(retrieverBtn, retrieverOn);
+        for (int i = 0; i < 4; i++) u.select(speakerBtns[i], speakers == i);
+        for (int i = 0; i < 3; i++) u.select(hdmiBtns[i], hdmiOut == i);
+        for (Setting st : settings) {
+            TextView t = settingViews.get(st.key);
+            if (t == null) continue;
+            t.setText(st.text());
+            if (st.toggle) u.select(t, st.value == 1);
+        }
 
         tunerDisplay.setText(tunerFreq);
         tunerPresetView.setText(tunerPreset);
@@ -488,17 +607,25 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 rx.sleep(1500);
                 rx.send("?P", "?V", "?M", "?F", "?S", "?FL");
             }
-        } else {
+        } else if (zone == 1) {
             if (power[1]) rx.send("APF", "?AP");
             else {
                 rx.send("", "APO");
                 rx.sleep(1500);
                 rx.send("?AP", "?ZV", "?Z2M", "?ZS");
             }
+        } else {
+            if (power[2]) rx.send("ZEF", "?ZEP");
+            else {
+                rx.send("", "ZEO");
+                rx.sleep(1500);
+                rx.send("?ZEP", "?ZEA");
+            }
         }
     }
 
     private void toggleMute() {
+        if (zone == 2) return;
         if (zone == 0) rx.send(mute[0] ? "MF" : "MO");
         else rx.send(mute[1] ? "Z2MF" : "Z2MO");
     }
@@ -510,7 +637,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
     private void selectInput(String code) {
         if (zone == 0) rx.send(code + "FN", "?S");
-        else rx.send(code + "ZS");
+        else if (zone == 1) rx.send(code + "ZS");
+        else rx.send(code + "ZEA", "?ZEA");
     }
 
     // ================================================================= connection
@@ -531,8 +659,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
     public void onConnected(String host, int port) {
         statusText.setText("Connected to " + host + ":" + port);
         rx.send("?P", "?V", "?M", "?F", "?S", "?FL",
-                "?AP", "?ZV", "?Z2M", "?ZS",
-                "?MC", "?TO", "?BA", "?TR", "?IS", "?ATA");
+                "?AP", "?ZV", "?Z2M", "?ZS", "?ZEP", "?ZEA");
+        querySound();
         boolean fresh = inputNames.equals(Codes.DEFAULT_INPUTS);
         if (fresh) {
             for (String code : Codes.INPUT_CODES) rx.send("?RGB" + code);
@@ -560,6 +688,16 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 vol[0] = Integer.parseInt(l.substring(3, 6));
             } else if (l.startsWith("ZV") && l.length() >= 4) {
                 vol[1] = Integer.parseInt(l.substring(2, 4));
+            } else if (l.startsWith("ZEP")) {
+                power[2] = l.equals("ZEP0");
+            } else if (l.startsWith("ZEA") && l.length() >= 5) {
+                input[2] = l.substring(3, 5);
+            } else if (l.startsWith("SPK") && l.length() >= 4) {
+                speakers = l.charAt(3) - '0';
+            } else if (l.startsWith("HO") && l.length() >= 3) {
+                hdmiOut = l.charAt(2) - '0';
+            } else if (l.startsWith("AT") && parseSetting(l)) {
+                // handled
             } else if (l.startsWith("Z2MUT")) {
                 mute[1] = l.equals("Z2MUT0");
             } else if (l.startsWith("MUT")) {
@@ -592,8 +730,6 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 toneOn = l.equals("TO1");
             } else if (l.startsWith("IS")) {
                 phaseOn = !l.equals("IS0");
-            } else if (l.startsWith("ATA")) {
-                retrieverOn = l.equals("ATA1");
             } else if (l.startsWith("MC") && l.length() >= 3) {
                 mcacc = l.charAt(2) - '0';
             } else {
@@ -605,10 +741,15 @@ public class MainActivity extends Activity implements Receiver.Listener {
         }
     }
 
-    /** FL response: 2 hex flag chars, then the display text as hex pairs. */
+    private boolean parseSetting(String l) {
+        for (Setting st : settings) if (st.parse(l)) return true;
+        return false;
+    }
+
+    /** FL response after "FLxx" (2 flag chars): display text as hex pairs. */
     private static String decodeDisplay(String hex) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 2; i + 1 < hex.length(); i += 2) {
+        for (int i = 0; i + 1 < hex.length(); i += 2) {
             int ch = Integer.parseInt(hex.substring(i, i + 2), 16);
             sb.append(ch >= 32 && ch < 127 ? (char) ch : ' ');
         }
