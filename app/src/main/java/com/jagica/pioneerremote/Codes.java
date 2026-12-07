@@ -80,12 +80,13 @@ final class Codes {
         });
     }
 
-    /** Tone control is refused (E02) in Advanced Surround, Direct and Pure Direct. */
+    /** Modes where the VSX-1123 accepts tone/bass/treble (tested 7 Dec 2026). Others answer E02. */
+    private static final String[] TONE_MODES = {"0006", "0151", "0009", "0212", "0213"};
+
     static boolean toneAllowed(String mode) {
         if (mode == null) return true;
-        if (mode.equals("0007") || mode.equals("0008")) return false;
-        for (String[] m : MODES.get("ADVANCED SURROUND")) if (m[0].equals(mode)) return false;
-        return true;
+        for (String m : TONE_MODES) if (m.equals(mode)) return true;
+        return false;
     }
 
     /** Name of a listening mode code, or null. */

@@ -111,6 +111,9 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private IconView powerBtn, muteIcon, inputTileIcon;
     private TextView inputTileName, modeTileName;
     private EqualizerView eq;
+    private final int[] eqTarget = {-1, -1};
+    private final boolean[] eqRetry = {false, false};
+    private final int[] eqWait = {0, 0};   // BA/TR answers still expected (one per step + query)
     private final TextView[] speakerBtns = new TextView[4];
     private final TextView[] hdmiBtns = new TextView[3];
     private LinearLayout volumeRow;
@@ -409,13 +412,19 @@ public class MainActivity extends Activity implements Receiver.Listener {
             String[] cmds = new String[n + 1];
             Arrays.fill(cmds, cmd);
             cmds[n] = band == 0 ? "?BA" : "?TR";
-            if (!tone(cmds)) eq.setValues(bass, treble);
+            if (tone(cmds)) {
+                eqTarget[band] = target;
+                eqRetry[band] = true;
+                eqWait[band] = n + 1;
+            } else {
+                eq.setValues(bass, treble);
+            }
         });
         LinearLayout eqPanel = u.panel();
         eqPanel.addView(eq);
         c.addView(eqPanel, u.fullWidth());
-        toneNote = u.text("Not available in this listening mode. Tone works in Stereo, "
-                + "Auto Surround and Standard modes, not in Advanced Surround, Direct or Pure Direct.", 12, Ui.DIM);
+        toneNote = u.text("Not available in this listening mode. On the VSX-1123, tone works only in "
+                + "Stereo, ALC, Auto Surround and Eco modes.", 12, Ui.DIM);
         toneNote.setPadding(u.dp(4), u.dp(4), 0, 0);
         c.addView(toneNote);
 
@@ -635,6 +644,22 @@ public class MainActivity extends Activity implements Receiver.Listener {
         return true;
     }
 
+    /** The receiver may ignore the first step: if the read-back misses the target, step once more. */
+    private void correctTone(int band, int value) {
+        if (!eqRetry[band] || eqTarget[band] < 0) return;
+        if (--eqWait[band] > 0) return; // wait for the last answer
+        eqRetry[band] = false;
+        int target = eqTarget[band];
+        eqTarget[band] = -1;
+        if (value == target) return;
+        int n = Math.abs(target - value);
+        String cmd = band == 0 ? (target < value ? "BI" : "BD") : (target < value ? "TI" : "TD");
+        String[] cmds = new String[n + 1];
+        Arrays.fill(cmds, cmd);
+        cmds[n] = band == 0 ? "?BA" : "?TR";
+        rx.send(cmds);
+    }
+
     private void repeat(String cmd, int n) {
         String[] c = new String[n];
         Arrays.fill(c, cmd);
@@ -713,7 +738,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
         TextView note = u.text("Saved: the 8 speaker levels, tone, bass, treble, phase control and the audio "
                 + "parameters. Restore writes them into the MCACC memory in use. Bass and treble can "
-                + "only be restored in Stereo, Auto Surround or Standard modes.", 12, Ui.DIM);
+                + "only be restored in Stereo, ALC, Auto Surround or Eco modes.", 12, Ui.DIM);
         note.setLineSpacing(u.dp(2), 1f);
         note.setPadding(u.dp(4), u.dp(8), 0, 0);
         c.addView(note);
@@ -1202,8 +1227,10 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 if (page == 3) rx.send("?TO", "?BA", "?TR");
             } else if (l.startsWith("BA") && l.length() >= 4) {
                 bass = Integer.parseInt(l.substring(2, 4));
+                correctTone(0, bass);
             } else if (l.startsWith("TR") && l.length() >= 4) {
                 treble = Integer.parseInt(l.substring(2, 4));
+                correctTone(1, treble);
             } else if (l.startsWith("TO")) {
                 toneOn = l.equals("TO1");
             } else if (l.startsWith("IS")) {
