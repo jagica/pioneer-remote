@@ -74,9 +74,6 @@ public class MainActivity extends Activity implements Receiver.Listener {
             Setting.names("ATL", "Dynamic Range", 1, "OFF", "AUTO", "MID", "MAX"),
             Setting.toggle("ATI", "Hi-Bit"),
             Setting.toggle("ATG", "Digital Noise Red."),
-            Setting.toggle("ATW", "Loudness"),
-            Setting.names("ATJ", "Dual Mono", 1, "MAIN/SUB", "MAIN", "SUB"),
-            Setting.toggle("ATK", "Fixed PCM"),
             Setting.names("ATM", "LFE Attenuation", 2, "0 dB", "-5 dB", "-10 dB", "-15 dB", "-20 dB", "OFF"),
             Setting.stepper("ATE", "Phase Ctrl Plus", 0, 16, 2, 1, v -> v == 97 ? "AUTO" : v + " ms"),
             Setting.toggle("ATO", "Auto Delay"),
@@ -85,10 +82,9 @@ public class MainActivity extends Activity implements Receiver.Listener {
             Setting.toggle("ATQ", "Panorama"),
             Setting.stepper("ATR", "Dimension", 47, 53, 2, 1, v -> (v > 50 ? "+" : "") + (v - 50)),
             Setting.stepper("ATS", "Center Image", 0, 10, 2, 1, v -> String.format(Locale.US, "%.1f", v / 10.0)),
-            Setting.stepper("ATT", "Effect", 1, 9, 2, 1, v -> (v * 10) + " %"),
-            Setting.names("ATU", "Height Gain", 1, "LOW", "MID", "HIGH"));
+            Setting.stepper("ATT", "Effect", 1, 9, 2, 1, v -> (v * 10) + " %"));
     /** Index of the first Pro Logic / Neo:6 setting (shown under its own header). */
-    private static final int PL_FIRST = 14;
+    private static final int PL_FIRST = 11;
     private final Map<String, TextView> settingViews = new HashMap<>();
 
     // ---- views
@@ -290,6 +286,10 @@ public class MainActivity extends Activity implements Receiver.Listener {
         modeNote = u.text("Listening modes apply to the main zone only.", 13, Ui.DIM);
         modeNote.setPadding(u.dp(4), u.dp(8), 0, 0);
         c.addView(modeNote);
+        TextView srcNote = u.text("Neo:X, Pro Logic and Advanced Surround need a stereo source. "
+                + "Straight Decode is for 5.1 sources (Dolby/DTS).", 12, Ui.DIM);
+        srcNote.setPadding(u.dp(4), u.dp(6), 0, 0);
+        c.addView(srcNote);
         for (Map.Entry<String, String[][]> g : Codes.MODES.entrySet()) {
             c.addView(u.header(g.getKey()));
             GridLayout grid = u.grid(2);
@@ -349,7 +349,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         for (int i = 0; i < PL_FIRST; i++) p1.addView(settingRow(settings.get(i)));
         c.addView(p1, u.fullWidth());
 
-        c.addView(u.header("PRO LOGIC II / NEO:6 / PLIIz"));
+        c.addView(u.header("PLII MUSIC / NEO:X OPTIONS"));
         LinearLayout p2 = u.panel();
         for (int i = PL_FIRST; i < settings.size(); i++) p2.addView(settingRow(settings.get(i)));
         c.addView(p2, u.fullWidth());
@@ -722,6 +722,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
             } else if (l.startsWith("PR") && l.length() >= 5) {
                 tunerPreset = "Preset " + l.charAt(2) + "-" + l.substring(3, 5);
             } else if (l.startsWith("RGB") && l.length() > 6) {
+                if (!Codes.isInput(l.substring(3, 5))) return;
                 if (!gotRealNames) {
                     gotRealNames = true;
                     inputNames.clear();
