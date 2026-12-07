@@ -484,7 +484,9 @@ public class MainActivity extends Activity implements Receiver.Listener {
             p.addView(r);
         }
         c.addView(p, u.fullWidth());
-        c.addView(u.row(u.button("RESET ALL LEVELS TO 0 dB", v -> resetLevels())));
+        c.addView(u.row(u.button("SAVE AS REFERENCE", v -> saveReference(true)),
+                u.button("RESTORE REFERENCE", v -> restoreReference())));
+        c.addView(u.row(u.button("ALL TO 0 dB", v -> resetLevels())));
         levelNote = u.text("", 12, Ui.DIM);
         levelNote.setPadding(u.dp(4), u.dp(4), 0, 0);
         c.addView(levelNote);
@@ -544,6 +546,45 @@ public class MainActivity extends Activity implements Receiver.Listener {
         Map<String, Integer> t = new HashMap<>();
         for (String[] ch : CHANNELS) t.put(ch[0], 50);
         setLevels(t);
+    }
+
+    private String refKey(String ch) {
+        return "ref_M" + mcacc + "_" + ch;
+    }
+
+    private boolean allLevelsKnown() {
+        for (String[] ch : CHANNELS) if (!levels.containsKey(ch[0])) return false;
+        return true;
+    }
+
+    /** Store the current levels as the reference for the MCACC memory in use. */
+    private void saveReference(boolean manual) {
+        if (mcacc <= 0 || !allLevelsKnown()) {
+            if (manual) Toast.makeText(this, "Levels not read yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        SharedPreferences.Editor e = prefs.edit();
+        for (String[] ch : CHANNELS) e.putInt(refKey(ch[0]), level(ch[0]));
+        e.putString("ref_M" + mcacc + "_date",
+                new java.text.SimpleDateFormat("d MMM yyyy HH:mm", Locale.UK).format(new java.util.Date()));
+        e.apply();
+        if (manual) Toast.makeText(this, "Reference saved for M" + mcacc, Toast.LENGTH_SHORT).show();
+        refresh();
+    }
+
+    private boolean hasReference() {
+        return mcacc > 0 && prefs.contains(refKey("L__"));
+    }
+
+    private void restoreReference() {
+        if (!hasReference()) {
+            Toast.makeText(this, "No reference saved for this MCACC memory", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Map<String, Integer> t = new HashMap<>();
+        for (String[] ch : CHANNELS) t.put(ch[0], prefs.getInt(refKey(ch[0]), 50));
+        setLevels(t);
+        Toast.makeText(this, "Restoring M" + mcacc + " reference", Toast.LENGTH_SHORT).show();
     }
 
     private void queryLevels() {
@@ -792,8 +833,10 @@ public class MainActivity extends Activity implements Receiver.Listener {
         double fadDb = (fr / 3.0 - rr / 4.0) / 2.0;
         faderVal.setText(Math.abs(fadDb) < 0.01 ? "EVEN"
                 : String.format(Locale.US, "%s %.1f dB", fadDb > 0 ? "FRONT" : "REAR", Math.abs(fadDb)));
-        levelNote.setText("Levels are saved in the MCACC memory in use"
-                + (mcacc > 0 ? " (M" + mcacc + ")" : "") + ". Reset puts them back to 0 dB.");
+        String date = prefs.getString("ref_M" + mcacc + "_date", null);
+        levelNote.setText("Levels are stored by the receiver in MCACC memory"
+                + (mcacc > 0 ? " M" + mcacc : "") + ". "
+                + (date != null ? "Reference saved " + date + "." : "No reference saved yet."));
         for (int i = 0; i < 4; i++) u.select(speakerBtns[i], speakers == i);
         for (int i = 0; i < 3; i++) u.select(hdmiBtns[i], hdmiOut == i);
         for (Setting st : settings) {
@@ -967,6 +1010,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
                     clvTried = true; // set format confirmed
                     pendingLevels = null;
                 }
+                if (pendingLevels == null && !hasReference() && allLevelsKnown()) saveReference(false);
             } else if ((l.equals("E04") || l.equals("E06")) && pendingLevels != null && !clvTried) {
                 // first set failed: try the other number format once
                 clvTried = true;
@@ -1013,7 +1057,12 @@ public class MainActivity extends Activity implements Receiver.Listener {
             } else if (l.startsWith("IS")) {
                 phaseOn = !l.equals("IS0");
             } else if (l.startsWith("MC") && l.length() >= 3) {
-                mcacc = l.charAt(2) - '0';
+                int m = l.charAt(2) - '0';
+                if (m != mcacc) {
+                    mcacc = m;
+                    levels.clear();
+                    queryLevels();
+                }
             } else if (l.equals("E02")) {
                 Toast.makeText(this, "Receiver: not available now", Toast.LENGTH_SHORT).show();
                 return;
