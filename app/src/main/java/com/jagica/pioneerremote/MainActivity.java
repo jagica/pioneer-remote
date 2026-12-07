@@ -88,6 +88,20 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private static final int PL_FIRST = 11;
     private final Map<String, TextView> settingViews = new HashMap<>();
 
+    // ---- speaker levels (7.1). Value 50 = 0 dB, step 0.5 dB, range 26..74 (-12..+12 dB)
+    private static final String[][] CHANNELS = {
+            {"L__", "Front L"}, {"R__", "Front R"}, {"C__", "Center"},
+            {"SL_", "Surround L"}, {"SR_", "Surround R"},
+            {"SBL", "Surr. back L"}, {"SBR", "Surr. back R"}, {"SW_", "Subwoofer"}};
+    private static final String[] LEFT = {"L__", "SL_", "SBL"}, RIGHT = {"R__", "SR_", "SBR"};
+    private static final String[] FRONT = {"L__", "R__", "C__"}, REAR = {"SL_", "SR_", "SBL", "SBR"};
+    private final Map<String, Integer> levels = new HashMap<>();
+    private final Map<String, TextView> levelViews = new HashMap<>();
+    private TextView balanceVal, faderVal, levelNote;
+    private boolean clv3 = false;        // 3-digit set format, auto-detected
+    private boolean clvTried = false;
+    private String[] lastClv = null;
+
     // ---- views
     private final View[] pages = new View[TABS.length];
     private final TextView[] tabViews = new TextView[TABS.length];
@@ -136,6 +150,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
         u = new Ui(this);
         rx = new Receiver(this);
         prefs = getSharedPreferences("cfg", MODE_PRIVATE);
+        clv3 = prefs.getBoolean("clv3", false);
 
         final LinearLayout root = u.column();
         root.setBackgroundColor(Ui.BG);
@@ -403,6 +418,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
         toneNote.setPadding(u.dp(4), u.dp(4), 0, 0);
         c.addView(toneNote);
 
+        buildLevels(c);
+
         c.addView(u.header("SPEAKERS"));
         String[] spk = {"OFF", "A", "B", "A + B"};
         for (int i = 0; i < 4; i++) {
@@ -435,6 +452,104 @@ public class MainActivity extends Activity implements Receiver.Listener {
         note.setPadding(u.dp(4), u.dp(6), 0, 0);
         c.addView(note);
         return c;
+    }
+
+    private void buildLevels(LinearLayout c) {
+        c.addView(u.header("BALANCE / FRONT-REAR"));
+        balanceVal = valueLabel();
+        c.addView(u.row(u.button("◀  LEFT", v -> balance(-1)), balanceVal, u.button("RIGHT  ▶", v -> balance(1))));
+        faderVal = valueLabel();
+        c.addView(u.row(u.button("▼  REAR", v -> fader(-1)), faderVal, u.button("FRONT  ▲", v -> fader(1))));
+
+        c.addView(u.header("SPEAKER LEVELS"));
+        LinearLayout p = u.panel();
+        for (String[] ch : CHANNELS) {
+            final String code = ch[0];
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = u.text(ch[1], 14, Ui.TEXT);
+            label.setPadding(u.dp(6), 0, 0, 0);
+            r.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
+            TextView minus = u.button("−", v -> stepLevel(code, -1));
+            TextView val = u.text("--", 14, Ui.ACCENT);
+            val.setGravity(Gravity.CENTER);
+            TextView plus = u.button("+", v -> stepLevel(code, 1));
+            LinearLayout box = new LinearLayout(this);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.addView(minus, new LinearLayout.LayoutParams(u.dp(44), u.dp(44)));
+            box.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(plus, new LinearLayout.LayoutParams(u.dp(44), u.dp(44)));
+            r.addView(box, u.weight(1f));
+            levelViews.put(code, val);
+            p.addView(r);
+        }
+        c.addView(p, u.fullWidth());
+        c.addView(u.row(u.button("RESET ALL LEVELS TO 0 dB", v -> resetLevels())));
+        levelNote = u.text("", 12, Ui.DIM);
+        levelNote.setPadding(u.dp(4), u.dp(4), 0, 0);
+        c.addView(levelNote);
+    }
+
+    private int level(String ch) {
+        Integer v = levels.get(ch);
+        return v == null ? 50 : v;
+    }
+
+    private static String levelDb(int v) {
+        double db = (v - 50) / 2.0;
+        return (db > 0 ? "+" : "") + String.format(Locale.US, "%.1f dB", db);
+    }
+
+    private String clvCmd(String ch, int v) {
+        v = Math.max(26, Math.min(74, v));
+        return ch + String.format(Locale.US, clv3 ? "%03d" : "%02d", v) + "CLV";
+    }
+
+    /** Set several channels at once, then read them back. */
+    private void setLevels(Map<String, Integer> target) {
+        if (!rx.isConnected()) return;
+        List<String> cmds = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : target.entrySet()) cmds.add(clvCmd(e.getKey(), e.getValue()));
+        for (String ch : target.keySet()) cmds.add("?" + ch + "CLV");
+        lastClv = target.keySet().toArray(new String[0]);
+        pendingLevels = new HashMap<>(target);
+        rx.send(cmds.toArray(new String[0]));
+    }
+
+    private Map<String, Integer> pendingLevels = null;
+
+    private void stepLevel(String ch, int dir) {
+        Map<String, Integer> t = new HashMap<>();
+        t.put(ch, level(ch) + dir);
+        setLevels(t);
+    }
+
+    /** dir +1 = towards right: left side 0.5 dB down, right side 0.5 dB up. */
+    private void balance(int dir) {
+        Map<String, Integer> t = new HashMap<>();
+        for (String ch : LEFT) t.put(ch, level(ch) - dir);
+        for (String ch : RIGHT) t.put(ch, level(ch) + dir);
+        setLevels(t);
+    }
+
+    /** dir +1 = towards front. */
+    private void fader(int dir) {
+        Map<String, Integer> t = new HashMap<>();
+        for (String ch : FRONT) t.put(ch, level(ch) + dir);
+        for (String ch : REAR) t.put(ch, level(ch) - dir);
+        setLevels(t);
+    }
+
+    private void resetLevels() {
+        Map<String, Integer> t = new HashMap<>();
+        for (String[] ch : CHANNELS) t.put(ch[0], 50);
+        setLevels(t);
+    }
+
+    private void queryLevels() {
+        String[] q = new String[CHANNELS.length];
+        for (int i = 0; i < CHANNELS.length; i++) q[i] = "?" + CHANNELS[i][0] + "CLV";
+        rx.send(q);
     }
 
     /** One line: label, then a toggle button or − value +. */
@@ -571,6 +686,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private void querySound() {
         rx.send("?MC", "?TO", "?BA", "?TR", "?IS", "?SPK", "?HO");
         for (Setting st : settings) rx.send(st.query());
+        queryLevels();
     }
 
     private void setZone(int z) {
@@ -659,6 +775,25 @@ public class MainActivity extends Activity implements Receiver.Listener {
         eq.setValues(bass, treble);
         toneNote.setVisibility(toneOk ? View.GONE : View.VISIBLE);
         u.select(phaseBtn, phaseOn);
+        for (String[] ch : CHANNELS) {
+            TextView t = levelViews.get(ch[0]);
+            t.setText(levels.containsKey(ch[0]) ? levelDb(level(ch[0])) : "--");
+        }
+        int bal = 0;
+        for (String ch : RIGHT) bal += level(ch);
+        for (String ch : LEFT) bal -= level(ch);
+        // average right-minus-left difference, in dB
+        double balDb = bal / 3.0 / 2.0;
+        balanceVal.setText(Math.abs(balDb) < 0.01 ? "CENTER"
+                : String.format(Locale.US, "%s %.1f dB", balDb > 0 ? "R" : "L", Math.abs(balDb)));
+        int fr = 0, rr = 0;
+        for (String ch : FRONT) fr += level(ch);
+        for (String ch : REAR) rr += level(ch);
+        double fadDb = (fr / 3.0 - rr / 4.0) / 2.0;
+        faderVal.setText(Math.abs(fadDb) < 0.01 ? "EVEN"
+                : String.format(Locale.US, "%s %.1f dB", fadDb > 0 ? "FRONT" : "REAR", Math.abs(fadDb)));
+        levelNote.setText("Levels are saved in the MCACC memory in use"
+                + (mcacc > 0 ? " (M" + mcacc + ")" : "") + ". Reset puts them back to 0 dB.");
         for (int i = 0; i < 4; i++) u.select(speakerBtns[i], speakers == i);
         for (int i = 0; i < 3; i++) u.select(hdmiBtns[i], hdmiOut == i);
         for (Setting st : settings) {
@@ -823,6 +958,24 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 speakers = l.charAt(3) - '0';
             } else if (l.startsWith("HO") && l.length() >= 3) {
                 hdmiOut = l.charAt(2) - '0';
+            } else if (l.startsWith("CLV") && l.length() >= 8) {
+                String ch = l.substring(3, 6);
+                int v = Integer.parseInt(l.substring(6).trim());
+                levels.put(ch, v);
+                if (pendingLevels != null && pendingLevels.containsKey(ch)
+                        && pendingLevels.get(ch) == Math.max(26, Math.min(74, v))) {
+                    clvTried = true; // set format confirmed
+                    pendingLevels = null;
+                }
+            } else if ((l.equals("E04") || l.equals("E06")) && pendingLevels != null && !clvTried) {
+                // first set failed: try the other number format once
+                clvTried = true;
+                clv3 = !clv3;
+                prefs.edit().putBoolean("clv3", clv3).apply();
+                Map<String, Integer> t = pendingLevels;
+                pendingLevels = null;
+                setLevels(t);
+                return;
             } else if (l.startsWith("AT") && parseSetting(l)) {
                 // handled
             } else if (l.startsWith("Z2MUT")) {
