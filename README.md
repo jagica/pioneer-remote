@@ -25,6 +25,9 @@ You should see lines like `PWR0`, `VOL121`, `FN25`.
 4. Open the finished run. Download the **PioneerRemote-apk** artifact (zip).
 5. Unzip it to get `app-debug.apk`.
 
+Or download the latest APK directly on the phone:
+https://github.com/jagica/pioneer-remote/releases/latest/download/PioneerRemote.apk
+
 Or open the folder in Android Studio and click Run.
 
 ## 4. Install on the phone
