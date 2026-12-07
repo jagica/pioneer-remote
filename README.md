@@ -2,7 +2,7 @@
 
 Replacement for iControlAV5. Made for the Pioneer VSX-1123. Should also work with other Pioneer receivers from 2010–2015.
 
-Controls: power, volume (buttons + slider), mute, inputs (names read from the receiver), listening modes. It can also scan the Wi-Fi to find the receiver.
+Pages: Home (volume dial, front display), Input, Mode (all listening modes), Sound (MCACC, tone, phase control, Sound Retriever, dimmer), Tuner, Setup. Main zone and Zone 2.
 
 ## 1. Prepare the receiver
 
