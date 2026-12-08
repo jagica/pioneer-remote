@@ -875,22 +875,41 @@ public class MainActivity extends Activity implements Receiver.Listener {
         c.addView(favList, u.fullWidth());
         loadFavorites();
 
-        c.addView(u.header("FIND STATIONS"));
+        c.addView(u.header("1. COUNTRY"));
         GridLayout countries = u.grid(4);
-        String[][] cc = {{"LU", "LU"}, {"BE", "BE"}, {"FR", "FR"}, {"DE", "DE"}, {"NL", "NL"},
-                {"UK", "GB"}, {"USA", "US"}};
+        String[][] cc = {{"ALL", null}, {"LU", "LU"}, {"BE", "BE"}, {"FR", "FR"}, {"DE", "DE"},
+                {"NL", "NL"}, {"UK", "GB"}, {"USA", "US"}};
         for (String[] k : cc) {
             final String code = k[1];
-            countries.addView(u.button(k[0], v -> searchBy("countrycode", code, "Top stations " + code)), u.cell());
+            TextView b = u.button(k[0], v -> {
+                selCountry = code;
+                prefs.edit().putString("selCountry", code == null ? "" : code).apply();
+                updateFilterButtons();
+                runFilter();
+            });
+            countryBtns.put(code == null ? "" : code, b);
+            countries.addView(b, u.cell());
         }
         c.addView(countries, u.fullWidth());
+
+        c.addView(u.header("2. STYLE"));
         GridLayout genres = u.grid(4);
-        String[] tags = {"jazz", "classical", "rock", "pop", "news", "chillout", "dance", "80s"};
+        String[] tags = {"all", "jazz", "classical", "rock", "pop", "news", "chillout", "dance", "80s",
+                "blues", "country", "talk"};
         for (String t : tags) {
-            genres.addView(u.button(t.substring(0, 1).toUpperCase(Locale.UK) + t.substring(1),
-                    v -> searchBy("tag", t, "Genre: " + t)), u.cell());
+            final String tag = t.equals("all") ? null : t;
+            TextView b = u.button(t.substring(0, 1).toUpperCase(Locale.UK) + t.substring(1), v -> {
+                selTag = tag;
+                updateFilterButtons();
+                runFilter();
+            });
+            tagBtns.put(tag == null ? "" : tag, b);
+            genres.addView(b, u.cell());
         }
         c.addView(genres, u.fullWidth());
+        String saved = prefs.getString("selCountry", "");
+        selCountry = saved.isEmpty() ? null : saved;
+        updateFilterButtons();
 
         LinearLayout sr = new LinearLayout(this);
         sr.setGravity(Gravity.CENTER_VERTICAL);
@@ -904,7 +923,12 @@ public class MainActivity extends Activity implements Receiver.Listener {
         sr.addView(searchField, u.weight(2f));
         sr.addView(u.button("SEARCH", v -> {
             String q = searchField.getText().toString().trim();
-            if (!q.isEmpty()) searchBy("name", q, "Search: " + q);
+            if (!q.isEmpty()) {
+                Map<String, String> m = new HashMap<>();
+                m.put("name", q);
+                if (selCountry != null) m.put("countrycode", selCountry);
+                search(m, "\"" + q + "\"" + (selCountry != null ? " · " + selCountry : ""));
+            }
         }), u.weight(1f));
         c.addView(sr, u.fullWidth());
 
@@ -999,13 +1023,32 @@ public class MainActivity extends Activity implements Receiver.Listener {
         for (Radio.Station st : list) resultList.addView(stationRow(st));
     }
 
-    private void searchBy(String key, String value, String title) {
+    private String selCountry = null, selTag = null;
+    private final Map<String, TextView> countryBtns = new HashMap<>();
+    private final Map<String, TextView> tagBtns = new HashMap<>();
+
+    private void updateFilterButtons() {
+        for (Map.Entry<String, TextView> e : countryBtns.entrySet())
+            u.select(e.getValue(), e.getKey().equals(selCountry == null ? "" : selCountry));
+        for (Map.Entry<String, TextView> e : tagBtns.entrySet())
+            u.select(e.getValue(), e.getKey().equals(selTag == null ? "" : selTag));
+    }
+
+    /** Search with the selected country and style. */
+    private void runFilter() {
+        Map<String, String> q = new HashMap<>();
+        if (selCountry != null) q.put("countrycode", selCountry);
+        if (selTag != null) q.put("tag", selTag);
+        String title = (selCountry != null ? selCountry : "All countries")
+                + " · " + (selTag != null ? selTag : "all styles");
+        search(q, title);
+    }
+
+    private void search(final Map<String, String> q, final String title) {
         resultTitle.setText(title + " — searching …");
         resultList.removeAllViews();
         net.execute(() -> {
             try {
-                Map<String, String> q = new HashMap<>();
-                q.put(key, value);
                 final List<Radio.Station> res = radio.search(q);
                 ui.post(() -> {
                     resultTitle.setText(title + " — " + res.size() + " stations");
