@@ -35,7 +35,7 @@ def main():
             except Exception:
                 continue
             tag = "AVTransport FOUND" if "AVTransport" in body else ("UPnP device" if "<root" in body else "")
-            first = body.strip().replace("\n", " ")[:90]
+            first = " ".join(body.split())[:70]
             print(f"  {url}  {tag}  {first}")
             if tag:
                 break

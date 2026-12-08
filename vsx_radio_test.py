@@ -66,27 +66,46 @@ def discover(ip):
 
 
 def probe_ports(ip):
-    """Fallback: try usual DLNA description addresses directly."""
-    ports = [8080, 49152, 49153, 49154, 49155, 52235, 55000, 8008, 80]
-    paths = ["/description.xml", "/DeviceDescription.xml", "/dmr/description.xml",
-             "/rootDesc.xml", "/upnp/description.xml", "/"]
+    """Fallback: try DLNA description addresses directly."""
+    ports = [49152, 49153, 49154, 49155, 8080, 1900, 52235, 55000, 8008, 80]
+    paths = ["/description.xml", "/DeviceDescription.xml", "/dmr/description.xml", "/rootDesc.xml",
+             "/upnp/description.xml", "/dd.xml", "/desc.xml", "/MediaRenderer/desc.xml", "/"]
     hits = []
     for port in ports:
         try:
-            socket.create_connection((ip, port), timeout=0.8).close()
+            socket.create_connection((ip, port), timeout=2).close()
         except OSError:
             continue
         log(f"   port {port} open")
         for path in paths:
             url = f"http://{ip}:{port}{path}"
             try:
-                body = urllib.request.urlopen(url, timeout=3).read(20000).decode("utf-8", "replace")
+                body = urllib.request.urlopen(url, timeout=4).read(30000).decode("utf-8", "replace")
             except Exception:
                 continue
             if "AVTransport" in body:
+                log(f"   description: {url}")
                 hits.append(url)
                 break
     return hits
+
+
+def wake_network(ip):
+    """Switch to MEDIA SERVER so the receiver starts its network player."""
+    s = socket.create_connection((ip, 8102), timeout=3)
+    s.sendall(b"\r")
+    time.sleep(0.3)
+    s.sendall(b"?F\r")
+    time.sleep(0.8)
+    s.settimeout(0.5)
+    try:
+        old = s.recv(4096).decode("latin-1")
+    except socket.timeout:
+        old = ""
+    m = re.search(r"FN(\d\d)", old)
+    s.sendall(b"44FN\r")
+    s.close()
+    return m.group(1) if m else None
 
 
 def control_url(desc_url):
@@ -146,6 +165,10 @@ def main():
     except OSError:
         log("   receiver NOT reachable. Is this PC on the same network?")
         return save()
+
+    old_input = wake_network(ip)
+    log(f"   switched to MEDIA SERVER (was input {old_input}), waiting 8 s for the network player ...")
+    time.sleep(8)
 
     log("1. Looking for the receiver's DLNA renderer ...")
     descs = discover(ip)
