@@ -26,26 +26,67 @@ def log(t=""):
     out.append(str(t))
 
 
+def local_ip_for(ip):
+    """IP of this PC on the network that reaches the receiver."""
+    t = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    t.connect((ip, 9))
+    me = t.getsockname()[0]
+    t.close()
+    return me
+
+
 def discover(ip):
-    """SSDP search; returns description URLs announced by the receiver."""
-    msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
-           f"MX: 2\r\nST: {AVT}\r\n\r\n").encode()
+    """SSDP search on the right adapter; returns description URLs from the receiver."""
+    me = local_ip_for(ip)
+    log(f"   this PC: {me}")
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((me, 0))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(me))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     s.settimeout(1)
-    for _ in range(3):
+    for st in (AVT, "urn:schemas-upnp-org:device:MediaRenderer:1", "ssdp:all"):
+        msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
+               f"MX: 2\r\nST: {st}\r\n\r\n").encode()
         s.sendto(msg, ("239.255.255.250", 1900))
-    found, end = set(), time.time() + 4
+        s.sendto(msg, (ip, 1900))  # unicast too
+    found, end = set(), time.time() + 5
     while time.time() < end:
         try:
-            data, addr = s.recvfrom(4096)
+            data, addr = s.recvfrom(8192)
         except socket.timeout:
             continue
+        except OSError:
+            break
         if addr[0] != ip:
             continue
         m = re.search(r"(?im)^location:\s*(\S+)", data.decode("latin-1"))
         if m:
             found.add(m.group(1))
     return sorted(found)
+
+
+def probe_ports(ip):
+    """Fallback: try usual DLNA description addresses directly."""
+    ports = [8080, 49152, 49153, 49154, 49155, 52235, 55000, 8008, 80]
+    paths = ["/description.xml", "/DeviceDescription.xml", "/dmr/description.xml",
+             "/rootDesc.xml", "/upnp/description.xml", "/"]
+    hits = []
+    for port in ports:
+        try:
+            socket.create_connection((ip, port), timeout=0.8).close()
+        except OSError:
+            continue
+        log(f"   port {port} open")
+        for path in paths:
+            url = f"http://{ip}:{port}{path}"
+            try:
+                body = urllib.request.urlopen(url, timeout=3).read(20000).decode("utf-8", "replace")
+            except Exception:
+                continue
+            if "AVTransport" in body:
+                hits.append(url)
+                break
+    return hits
 
 
 def control_url(desc_url):
@@ -98,8 +139,19 @@ def main():
     ip = sys.argv[1]
     name = " ".join(sys.argv[2:])
 
+    log("0. Checking the receiver ...")
+    try:
+        socket.create_connection((ip, 8102), timeout=3).close()
+        log("   receiver reachable on port 8102")
+    except OSError:
+        log("   receiver NOT reachable. Is this PC on the same network?")
+        return save()
+
     log("1. Looking for the receiver's DLNA renderer ...")
     descs = discover(ip)
+    if not descs:
+        log("   no SSDP answer, trying direct ports ...")
+        descs = probe_ports(ip)
     log(f"   found: {descs or 'nothing'}")
     ctrl = None
     for d in descs:
