@@ -46,7 +46,7 @@ import java.util.concurrent.Future;
  */
 public class MainActivity extends Activity implements Receiver.Listener {
 
-    private static final String[] TABS = {"HOME", "INPUT", "MODE", "SOUND", "TUNER", "BACKUP", "SETUP"};
+    private static final String[] TABS = {"HOME", "INPUT", "MODE", "SOUND", "RADIO", "BACKUP", "SETUP"};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Ui u;
@@ -120,6 +120,14 @@ public class MainActivity extends Activity implements Receiver.Listener {
     private TextView toneNote;
     private TextView frontDisplay, homeInfo, inputTitle, modeNote, tunerDisplay, tunerPresetView;
     private TextView toneBtn, phaseBtn;
+
+    // ---- internet radio
+    private final Radio radio = new Radio();
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final List<Radio.Station> favorites = new ArrayList<>();
+    private LinearLayout favList, resultList;
+    private TextView nowPlaying, resultTitle;
+    private EditText searchField;
     private LinearLayout prevNextRow;
     private VolumeDial dial;
     private GridLayout inputGrid;
@@ -675,6 +683,8 @@ public class MainActivity extends Activity implements Receiver.Listener {
 
     private View buildTuner() {
         LinearLayout c = pageColumn();
+        buildRadio(c);
+        c.addView(u.header("FM / AM TUNER"));
         tunerDisplay = u.text("--", 36, 0xFF4FD3FF);
         tunerDisplay.setTypeface(Typeface.MONOSPACE);
         tunerDisplay.setGravity(Gravity.CENTER);
@@ -847,6 +857,210 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 ? " (saved from M" + mc + ", now in M" + mcacc + ")" : "")
                 + (toneOk ? "" : ". Tone/bass/treble skipped: not available in this mode");
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    }
+
+    // ================================================================= internet radio
+
+    private void buildRadio(LinearLayout c) {
+        c.addView(u.header("INTERNET RADIO"));
+        LinearLayout np = u.panel();
+        nowPlaying = u.text("Nothing playing", 15, 0xFF4FD3FF);
+        nowPlaying.setPadding(u.dp(4), u.dp(4), 0, u.dp(6));
+        np.addView(nowPlaying);
+        np.addView(u.row(u.button("■  STOP", v -> stopRadio())));
+        c.addView(np, u.fullWidth());
+
+        c.addView(u.header("MY FAVOURITES"));
+        favList = u.column();
+        c.addView(favList, u.fullWidth());
+        loadFavorites();
+
+        c.addView(u.header("FIND STATIONS"));
+        GridLayout countries = u.grid(5);
+        String[][] cc = {{"LU", "LU"}, {"BE", "BE"}, {"FR", "FR"}, {"DE", "DE"}, {"NL", "NL"}};
+        for (String[] k : cc) {
+            final String code = k[1];
+            countries.addView(u.button(k[0], v -> searchBy("countrycode", code, "Top stations " + code)), u.cell());
+        }
+        c.addView(countries, u.fullWidth());
+        GridLayout genres = u.grid(4);
+        String[] tags = {"jazz", "classical", "rock", "pop", "news", "chillout", "dance", "80s"};
+        for (String t : tags) {
+            genres.addView(u.button(t.substring(0, 1).toUpperCase(Locale.UK) + t.substring(1),
+                    v -> searchBy("tag", t, "Genre: " + t)), u.cell());
+        }
+        c.addView(genres, u.fullWidth());
+
+        LinearLayout sr = new LinearLayout(this);
+        sr.setGravity(Gravity.CENTER_VERTICAL);
+        searchField = new EditText(this);
+        searchField.setHint("Station name");
+        searchField.setHintTextColor(Ui.DIM);
+        searchField.setTextColor(Ui.TEXT);
+        searchField.setSingleLine(true);
+        searchField.setBackground(u.shape(Ui.BTN, Ui.BORDER, 8));
+        searchField.setPadding(u.dp(12), u.dp(12), u.dp(12), u.dp(12));
+        sr.addView(searchField, u.weight(2f));
+        sr.addView(u.button("SEARCH", v -> {
+            String q = searchField.getText().toString().trim();
+            if (!q.isEmpty()) searchBy("name", q, "Search: " + q);
+        }), u.weight(1f));
+        c.addView(sr, u.fullWidth());
+
+        resultTitle = u.text("", 13, Ui.DIM);
+        resultTitle.setPadding(u.dp(4), u.dp(6), 0, u.dp(2));
+        c.addView(resultTitle);
+        resultList = u.column();
+        c.addView(resultList, u.fullWidth());
+    }
+
+    private View stationRow(final Radio.Station st) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(u.buttonBg(false));
+        r.setPadding(u.dp(12), u.dp(8), u.dp(4), u.dp(8));
+        r.setClickable(true);
+        r.setOnClickListener(v -> playRadio(st));
+        LinearLayout col = u.column();
+        TextView name = u.text(st.name, 15, Ui.TEXT);
+        name.setSingleLine(true);
+        TextView sub = u.text(st.subtitle(), 12, Ui.DIM);
+        col.addView(name);
+        col.addView(sub);
+        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final boolean fav = isFavorite(st);
+        TextView star = u.text(fav ? "★" : "☆", 24, fav ? Ui.ACCENT : Ui.DIM);
+        star.setGravity(Gravity.CENTER);
+        star.setOnClickListener(v -> toggleFavorite(st));
+        r.addView(star, new LinearLayout.LayoutParams(u.dp(48), u.dp(48)));
+        LinearLayout.LayoutParams lp = u.fullWidth();
+        lp.setMargins(0, u.dp(3), 0, u.dp(3));
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private boolean isFavorite(Radio.Station st) {
+        for (Radio.Station f : favorites) if (f.url.equals(st.url)) return true;
+        return false;
+    }
+
+    private void toggleFavorite(Radio.Station st) {
+        if (isFavorite(st)) {
+            for (int i = 0; i < favorites.size(); i++) {
+                if (favorites.get(i).url.equals(st.url)) {
+                    favorites.remove(i);
+                    break;
+                }
+            }
+        } else {
+            favorites.add(st);
+        }
+        saveFavorites();
+        showFavorites();
+        if (lastResults != null) showResults(lastResults);
+    }
+
+    private List<Radio.Station> lastResults;
+
+    private void loadFavorites() {
+        favorites.clear();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("favs", "[]"));
+            for (int i = 0; i < a.length(); i++) favorites.add(Radio.Station.fromJson(a.getJSONObject(i)));
+        } catch (org.json.JSONException ignored) {
+        }
+        showFavorites();
+    }
+
+    private void saveFavorites() {
+        org.json.JSONArray a = new org.json.JSONArray();
+        try {
+            for (Radio.Station f : favorites) a.put(f.toJson());
+        } catch (org.json.JSONException ignored) {
+        }
+        prefs.edit().putString("favs", a.toString()).apply();
+    }
+
+    private void showFavorites() {
+        favList.removeAllViews();
+        if (favorites.isEmpty()) {
+            TextView t = u.text("No favourites yet. Find a station below and tap ☆.", 13, Ui.DIM);
+            t.setPadding(u.dp(4), 0, 0, 0);
+            favList.addView(t);
+            return;
+        }
+        for (Radio.Station f : favorites) favList.addView(stationRow(f));
+    }
+
+    private void showResults(List<Radio.Station> list) {
+        lastResults = list;
+        resultList.removeAllViews();
+        for (Radio.Station st : list) resultList.addView(stationRow(st));
+    }
+
+    private void searchBy(String key, String value, String title) {
+        resultTitle.setText(title + " — searching …");
+        resultList.removeAllViews();
+        net.execute(() -> {
+            try {
+                Map<String, String> q = new HashMap<>();
+                q.put(key, value);
+                final List<Radio.Station> res = radio.search(q);
+                ui.post(() -> {
+                    resultTitle.setText(title + " — " + res.size() + " stations");
+                    showResults(res);
+                });
+            } catch (IOException e) {
+                ui.post(() -> resultTitle.setText(title + " — failed: " + e.getMessage()));
+            }
+        });
+    }
+
+    private static boolean isNetInput(String code) {
+        return "38".equals(code) || "44".equals(code) || "45".equals(code);
+    }
+
+    private void playRadio(final Radio.Station st) {
+        final String ip = prefs.getString("ip", "");
+        if (ip.isEmpty() || !rx.isConnected()) {
+            Toast.makeText(this, "Not connected to the receiver", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        nowPlaying.setText("Starting " + st.name + " …");
+        final boolean wasOn = power[0];
+        final String in = input[0];
+        net.execute(() -> {
+            try {
+                if (!wasOn) {
+                    rx.send("", "PO");
+                    Receiver.pause(7000);
+                }
+                if (!isNetInput(in) || !radio.playerReady(ip)) {
+                    rx.send("44FN");
+                    Receiver.pause(5000);
+                }
+                radio.play(ip, st);
+                prefs.edit().putString("lastStation", st.name).apply();
+                ui.post(() -> nowPlaying.setText("▶  " + st.name));
+            } catch (IOException e) {
+                ui.post(() -> {
+                    nowPlaying.setText("Could not play " + st.name);
+                    Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void stopRadio() {
+        final String ip = prefs.getString("ip", "");
+        net.execute(() -> {
+            try {
+                radio.stop(ip);
+                ui.post(() -> nowPlaying.setText("Stopped"));
+            } catch (IOException e) {
+                ui.post(() -> nowPlaying.setText("Stop failed: " + e.getMessage()));
+            }
+        });
     }
 
     private View buildSetup() {
@@ -1297,6 +1511,7 @@ public class MainActivity extends Activity implements Receiver.Listener {
     protected void onDestroy() {
         super.onDestroy();
         rx.shutdown();
+        net.shutdownNow();
     }
 
     // ================================================================= scan
