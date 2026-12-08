@@ -56,10 +56,12 @@ final class Radio {
 
     private static final String AVT = "urn:schemas-upnp-org:service:AVTransport:1";
     private static final String[] API = {
-            "https://de1.api.radio-browser.info", "https://fi1.api.radio-browser.info",
-            "https://nl1.api.radio-browser.info"};
+            "https://all.api.radio-browser.info", "https://de1.api.radio-browser.info",
+            "https://de2.api.radio-browser.info", "https://fi1.api.radio-browser.info",
+            "https://nl1.api.radio-browser.info", "https://at1.api.radio-browser.info"};
 
     private String controlUrl;
+    private String goodHost;
     private String controlIp;
 
     // ------------------------------------------------------------ search
@@ -71,16 +73,29 @@ final class Radio {
             q.append('&').append(e.getKey()).append('=')
                     .append(URLEncoder.encode(e.getValue(), "UTF-8"));
         }
-        IOException last = null;
-        for (String host : API) {
+        // start with the server that worked last time
+        List<String> hosts = new ArrayList<>();
+        if (goodHost != null) hosts.add(goodHost);
+        for (String h : API) if (!h.equals(goodHost)) hosts.add(h);
+        int dnsFail = 0;
+        String lastMsg = "";
+        for (String host : hosts) {
             try {
-                String json = get(host + "/json/stations/search?" + q, 10000);
+                String json = get(host + "/json/stations/search?" + q, 8000);
+                goodHost = host;
                 return parse(json);
+            } catch (java.net.UnknownHostException e) {
+                dnsFail++;
+                lastMsg = "unknown host";
             } catch (IOException e) {
-                last = e;
+                lastMsg = e.getMessage();
             }
         }
-        throw last != null ? last : new IOException("No station server reachable");
+        if (dnsFail == hosts.size()) {
+            throw new IOException("the phone cannot look up any station server. "
+                    + "Check that the phone has internet (try a web page).");
+        }
+        throw new IOException("no station server answered (" + lastMsg + ")");
     }
 
     private static List<Station> parse(String json) throws IOException {
