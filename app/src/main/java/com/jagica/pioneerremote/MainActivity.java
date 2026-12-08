@@ -876,8 +876,9 @@ public class MainActivity extends Activity implements Receiver.Listener {
         loadFavorites();
 
         c.addView(u.header("FIND STATIONS"));
-        GridLayout countries = u.grid(5);
-        String[][] cc = {{"LU", "LU"}, {"BE", "BE"}, {"FR", "FR"}, {"DE", "DE"}, {"NL", "NL"}};
+        GridLayout countries = u.grid(4);
+        String[][] cc = {{"LU", "LU"}, {"BE", "BE"}, {"FR", "FR"}, {"DE", "DE"}, {"NL", "NL"},
+                {"UK", "GB"}, {"USA", "US"}};
         for (String[] k : cc) {
             final String code = k[1];
             countries.addView(u.button(k[0], v -> searchBy("countrycode", code, "Top stations " + code)), u.cell());
