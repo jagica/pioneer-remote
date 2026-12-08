@@ -106,6 +106,14 @@ final class Radio {
                 JSONObject o = a.getJSONObject(i);
                 String url = o.optString("url_resolved", "");
                 if (!url.startsWith("http://")) continue;
+                // the receiver needs a plain MP3 stream: skip unknown bitrate, HLS and playlists
+                if (o.optInt("bitrate", 0) <= 0) continue;
+                if (o.optInt("hls", 0) == 1) continue;
+                String lower = url.toLowerCase(java.util.Locale.ROOT);
+                int qm = lower.indexOf('?');
+                String path = qm >= 0 ? lower.substring(0, qm) : lower;
+                if (path.endsWith(".m3u") || path.endsWith(".m3u8") || path.endsWith(".pls")
+                        || path.endsWith(".asx") || path.endsWith(".xspf")) continue;
                 String name = o.optString("name", "").trim();
                 if (name.isEmpty()) continue;
                 out.add(new Station(name, url, o.optString("countrycode", ""), o.optInt("bitrate", 0)));
